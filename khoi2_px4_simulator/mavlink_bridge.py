@@ -11,6 +11,7 @@ Satisfies Phước's Excel assignment & 8 verification criteria:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import time
@@ -78,8 +79,82 @@ def _bearing_deg(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return (brng + 360.0) % 360.0
 
 
+DANANG_LAT_MIN = 15.95
+DANANG_LAT_MAX = 16.20
+DANANG_LON_MIN = 108.10
+DANANG_LON_MAX = 108.35
+_MVP_LAT_MIN = 16.0560
+_MVP_LAT_MAX = 16.0760
+_MVP_LON_MIN = 108.2170
+_MVP_LON_MAX = 108.2340
+
+
 def _is_in_danang(lat: float, lon: float) -> bool:
-    return 15.8 <= lat <= 16.3 and 107.9 <= lon <= 108.5
+    return DANANG_LAT_MIN <= lat <= DANANG_LAT_MAX and DANANG_LON_MIN <= lon <= DANANG_LON_MAX
+
+
+def _clamp(value: float, low: float, high: float) -> float:
+    return min(high, max(low, value))
+
+
+def _normalize_alt_mvp(alt: float) -> float:
+    if 10.0 <= alt <= 180.0:
+        return round(alt, 1)
+    return round(_clamp(alt, 35.0, 120.0), 1)
+
+
+def _normalize_waypoints_to_danang_mvp(
+    waypoints: List[Waypoint4D], seed_key: str
+) -> List[Waypoint4D]:
+    """Deterministic MVP Da Nang mapper matching Khối 4 backend/app/services/mvp_airspace.py."""
+    if not waypoints or all(_is_in_danang(w.latitude, w.longitude) for w in waypoints):
+        return list(waypoints)
+
+    digest = hashlib.sha256(seed_key.encode("utf-8")).digest()
+    lat0 = 16.0600 + (digest[0] / 255.0) * 0.0080
+    lon0 = 108.2210 + (digest[1] / 255.0) * 0.0080
+
+    base_lat = waypoints[0].latitude
+    base_lon = waypoints[0].longitude
+    d_lats = [w.latitude - base_lat for w in waypoints]
+    d_lons = [w.longitude - base_lon for w in waypoints]
+    max_span = max(max(abs(v) for v in d_lats), max(abs(v) for v in d_lons))
+
+    mapped: List[Waypoint4D] = []
+    if max_span < 1e-6:
+        angle = (digest[2] / 255.0) * 2.0 * math.pi
+        count = len(waypoints)
+        for idx, wp in enumerate(waypoints):
+            t = (idx / (count - 1)) if count > 1 else 0.0
+            lat = _clamp(lat0 + math.sin(angle) * 0.0055 * t, _MVP_LAT_MIN, _MVP_LAT_MAX)
+            lon = _clamp(lon0 + math.cos(angle) * 0.0055 * t, _MVP_LON_MIN, _MVP_LON_MAX)
+            mapped.append(
+                Waypoint4D(
+                    index=wp.index,
+                    name=wp.name,
+                    latitude=round(lat, 6),
+                    longitude=round(lon, 6),
+                    altitude_m=_normalize_alt_mvp(wp.altitude_m),
+                    planned_eta=wp.planned_eta,
+                )
+            )
+        return mapped
+
+    scale = 0.0065 / max_span
+    for d_lat, d_lon, wp in zip(d_lats, d_lons, waypoints):
+        lat = _clamp(lat0 + d_lat * scale, _MVP_LAT_MIN, _MVP_LAT_MAX)
+        lon = _clamp(lon0 + d_lon * scale, _MVP_LON_MIN, _MVP_LON_MAX)
+        mapped.append(
+            Waypoint4D(
+                index=wp.index,
+                name=wp.name,
+                latitude=round(lat, 6),
+                longitude=round(lon, 6),
+                altitude_m=_normalize_alt_mvp(wp.altitude_m),
+                planned_eta=wp.planned_eta,
+            )
+        )
+    return mapped
 
 
 def _default_danang_waypoints(slot_idx: int) -> List[Waypoint4D]:
@@ -284,9 +359,11 @@ class PX4SitlEngine:
                     )
                 )
 
-        if len(parsed_wps) < 2 or any(not _is_in_danang(w.latitude, w.longitude) for w in parsed_wps):
-            # Default safe on-land Da Nang Vertiport corridor when waypoints omitted or outside Da Nang bounds
+        if len(parsed_wps) < 2:
+            # Default safe on-land Da Nang Vertiport corridor when waypoints omitted
             parsed_wps = _default_danang_waypoints(len(self.uavs))
+        else:
+            parsed_wps = _normalize_waypoints_to_danang_mvp(parsed_wps, seed_key=flight_plan_id)
 
         perf = src.get("performanceProfile") if isinstance(src.get("performanceProfile"), dict) else {}
         raw_speed = perf.get("maxSpeedMps")
@@ -374,8 +451,13 @@ class PX4SitlEngine:
                 except Exception:
                     parsed_wps = []
 
-            if len(parsed_wps) < 2 or any(not _is_in_danang(w.latitude, w.longitude) for w in parsed_wps):
+            has_active_plan = active_fp is not None
+            flight_plan_id = str(active_fp["flightId"]) if has_active_plan and active_fp.get("flightId") else f"REG-{serial}"
+
+            if len(parsed_wps) < 2:
                 parsed_wps = _default_danang_waypoints(len(self.uavs))
+            else:
+                parsed_wps = _normalize_waypoints_to_danang_mvp(parsed_wps, seed_key=flight_plan_id)
 
             raw_speed = entry.get("maxSpeed")
             target_speed = 13.0
@@ -388,8 +470,6 @@ class PX4SitlEngine:
             start_wp = parsed_wps[0]
             next_wp = parsed_wps[1]
             init_heading = _bearing_deg(start_wp.latitude, start_wp.longitude, next_wp.latitude, next_wp.longitude)
-            has_active_plan = active_fp is not None
-            flight_plan_id = str(active_fp["flightId"]) if has_active_plan and active_fp.get("flightId") else f"REG-{serial}"
 
             self.uavs[serial] = SimulatedUAV(
                 uav_id=serial,
@@ -596,10 +676,25 @@ class PX4SitlEngine:
                     uav.latitude, uav.longitude, target_wp.latitude, target_wp.longitude
                 )
                 if uav.flight_mode not in ("AUTO.TAKEOFF", "AUTO.LAND") and dist_to_wp < max(12.0, uav.groundspeed_m_s * 1.1):
-                    uav.current_wp_idx = (uav.current_wp_idx + 1) % len(uav.waypoints)
-                    target_wp = uav.waypoints[uav.current_wp_idx]
-                    if uav.flight_mode == "AUTO.MISSION":
+                    if uav.flight_mode == "AUTO.MISSION" and uav.current_wp_idx >= len(uav.waypoints) - 1:
+                        # Loop strictly forward A -> B so UAV never flies backwards B -> A
+                        start_wp = uav.waypoints[0]
+                        uav.latitude = start_wp.latitude
+                        uav.longitude = start_wp.longitude
+                        uav.altitude_agl_m = start_wp.altitude_m
+                        uav.current_wp_idx = 1 if len(uav.waypoints) > 1 else 0
+                        target_wp = uav.waypoints[uav.current_wp_idx]
                         uav.target_altitude_m = target_wp.altitude_m
+                        uav.heading_deg = _bearing_deg(
+                            start_wp.latitude, start_wp.longitude, target_wp.latitude, target_wp.longitude
+                        )
+                        uav.battery_percent = 98.0
+                        uav.trail.clear()
+                    else:
+                        uav.current_wp_idx = (uav.current_wp_idx + 1) % len(uav.waypoints)
+                        target_wp = uav.waypoints[uav.current_wp_idx]
+                        if uav.flight_mode == "AUTO.MISSION":
+                            uav.target_altitude_m = target_wp.altitude_m
                 desired_hdg = _bearing_deg(
                     uav.latitude, uav.longitude, target_wp.latitude, target_wp.longitude
                 )

@@ -102,3 +102,28 @@ def test_khoi2_command_and_flight_plan_api():
         state_data = st_res.json()
         assert "session" in state_data
         assert "live_uavs" in state_data
+
+
+def test_khoi2_out_of_danang_plan_matches_khoi4_mvp_coordinates():
+    engine = PX4SitlEngine()
+    res = engine.register_flight_plan(
+        {
+            "eventId": "evt-mvp-match",
+            "eventType": "flightplan.accepted",
+            "flightPlan": {
+                "flightId": "29a90ef1-872b-4a78-bec5-091086916205",
+                "serialNumber": "123123123",
+                "status": "APPROVED",
+                "waypoints": [
+                    {"name": "A", "latitude": 90.0, "longitude": 87.0, "altitude": 57},
+                    {"name": "B", "latitude": 90.0, "longitude": 90.0, "altitude": 110},
+                ],
+            },
+        }
+    )
+    assert res["status"] == "ACCEPTED"
+    wps = engine.uavs["123123123"].waypoints
+    assert len(wps) == 2
+    assert (wps[0].latitude, wps[0].longitude, wps[0].altitude_m) == (16.066275, 108.226647, 57.0)
+    assert (wps[1].latitude, wps[1].longitude, wps[1].altitude_m) == (16.066275, 108.233147, 110.0)
+
