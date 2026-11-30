@@ -276,9 +276,17 @@ function renderRow(row) {
       }
     }
     if (!active && admin()) actions += actionButton('restore', id, 'Khôi phục');
-    if (active && ['APPROVED', 'ACTIVE', 'COMPLETED'].includes(row.status)) actions += actionButton('download-plan', id, 'Tải lộ trình đã duyệt');
-    actions += actionButton('integration', id, 'Xem chuyển dữ liệu');
-    return `<td>${escape(row.drone.serialNumber)}${detail}<small>${escape(row.operator.companyName || row.operator.fullName)}</small>${row.submissionId ? `<small>Đợt gửi ${escape(row.submissionId)} · ${escape(row.uavCount)} UAV, duyệt riêng từng UAV</small>` : ''}</td><td><b>${escape(routeName(row))}</b><small>Cất cánh ${escape(formatTime(row.startTime))}</small><small>Hạ cánh ${escape(formatTime(row.endTime))}</small></td><td><span class="badge ${row.status}">${labels[row.status]}</span>${row.reviewedAt ? `<small>Xét duyệt ${escape(formatTime(row.reviewedAt))}</small>` : ''}${row.reviewedBy ? `<small>Người xét duyệt: ${escape(row.reviewedBy)}</small>` : ''}${row.reviewNote ? `<p class="review-note">${escape(row.reviewNote)}</p>` : ''}<details><summary>Xem lộ trình · ${escape(row.altitudeReference || 'AMSL')}</summary>${routePreview(row)}<details><summary>JSON quỹ đạo 4D</summary><pre>${escape(prettyJson(row.trajectoryJson))}</pre></details></details></td><td>${actions}</td>`;
+    if (active && ['APPROVED', 'ACTIVE', 'COMPLETED'].includes(row.status)) {
+      actions += actionButton('track-uav', id, '🗺️ Xem lộ trình & UAV');
+    }
+    if (staff()) {
+      if (active && ['APPROVED', 'ACTIVE', 'COMPLETED'].includes(row.status)) actions += actionButton('download-plan', id, 'Tải lộ trình đã duyệt');
+      actions += actionButton('integration', id, 'Xem chuyển dữ liệu');
+    }
+    const jsonBlock = staff()
+      ? `<details><summary>JSON quỹ đạo 4D</summary><pre>${escape(prettyJson(row.trajectoryJson))}</pre></details>`
+      : '';
+    return `<td>${escape(row.drone.serialNumber)}${detail}<small>${escape(row.operator.companyName || row.operator.fullName)}</small>${row.submissionId ? `<small>Đợt gửi ${escape(row.submissionId)} · ${escape(row.uavCount)} UAV, duyệt riêng từng UAV</small>` : ''}</td><td><b>${escape(routeName(row))}</b><small>Cất cánh ${escape(formatTime(row.startTime))}</small><small>Hạ cánh ${escape(formatTime(row.endTime))}</small></td><td><span class="badge ${row.status}">${labels[row.status]}</span>${row.reviewedAt ? `<small>Xét duyệt ${escape(formatTime(row.reviewedAt))}</small>` : ''}${row.reviewedBy ? `<small>Người xét duyệt: ${escape(row.reviewedBy)}</small>` : ''}${row.reviewNote ? `<p class="review-note">${escape(row.reviewNote)}</p>` : ''}<details><summary>Xem lộ trình · ${escape(row.altitudeReference || 'AMSL')}</summary>${routePreview(row)}${jsonBlock}</details></td><td>${actions}</td>`;
   }
   if (state.tab === 'geozones') {
     const zoneClass = row.zoneType === 'NFZ' ? 'REJECTED' : row.zoneType === 'TFR_UVR' ? 'FAILED' : 'PENDING';
@@ -685,6 +693,15 @@ $('#list').addEventListener('click', event => {
     const generation = state.generation;
     const row = state.rows.find(item => item.id === button.dataset.id), action = button.dataset.action;
     if (!row) return;
+    if (action === 'track-uav') {
+      const opParam = state.me?.id ? `&operatorId=${encodeURIComponent(state.me.id)}` : '';
+      const embedUrl = `http://127.0.0.1:3000/?mode=user&planId=${encodeURIComponent(row.id)}${opParam}&embed=1`;
+      $('#trackerTitle').textContent = `Theo dõi lộ trình & UAV · ${row.drone.serialNumber} (${routeName(row)})`;
+      setTrackerFullscreen(false);
+      $('#trackerFrame').src = embedUrl;
+      $('#trackerDialog').showModal();
+      return;
+    }
     if (action === 'download-plan') {
       const plan = await api('/flights/' + row.id + '/accepted-plan');
       if (generation !== state.generation) return;
@@ -739,6 +756,38 @@ $('#reviewDialog').addEventListener('cancel', event => {
   else state.review = null;
 });
 $('#deliveryClose').onclick = () => $('#deliveryDialog').close();
+let trackerIsFullscreen = false;
+function setTrackerFullscreen(expanded) {
+  trackerIsFullscreen = Boolean(expanded);
+  const dlg = $('#trackerDialog');
+  const btn = $('#trackerFullscreen');
+  if (!dlg || !btn) return;
+  if (trackerIsFullscreen) {
+    dlg.style.width = '100vw';
+    dlg.style.maxWidth = '100vw';
+    dlg.style.height = '100vh';
+    dlg.style.maxHeight = '100vh';
+    dlg.style.margin = '0';
+    dlg.style.padding = '12px';
+    dlg.style.borderRadius = '0';
+    btn.textContent = '🗗 Thu nhỏ';
+  } else {
+    dlg.style.width = 'min(1180px,94vw)';
+    dlg.style.maxWidth = '94vw';
+    dlg.style.height = 'min(820px,88vh)';
+    dlg.style.maxHeight = '';
+    dlg.style.margin = '';
+    dlg.style.padding = '16px';
+    dlg.style.borderRadius = '';
+    btn.textContent = '⛶ Toàn màn hình';
+  }
+}
+$('#trackerFullscreen').onclick = () => setTrackerFullscreen(!trackerIsFullscreen);
+$('#trackerClose').onclick = () => $('#trackerDialog').close();
+$('#trackerDialog').addEventListener('close', () => {
+  setTrackerFullscreen(false);
+  $('#trackerFrame').src = 'about:blank';
+});
 $('#reviewForm').addEventListener('submit', event => {
   event.preventDefault();
   run(async () => {

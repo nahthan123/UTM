@@ -228,5 +228,15 @@
   <form id="reviewForm"><h2 id="reviewTitle">Xét duyệt kế hoạch</h2><p id="reviewRoute"></p><label>Ghi chú gửi người vận hành<textarea name="reviewNote" rows="4" maxlength="1000" placeholder="Kết quả xem xét hoặc lý do từ chối"></textarea></label><p class="muted">Duyệt nội bộ phục vụ mô phỏng. Hệ thống chưa tự kiểm tra xung đột chiến lược.</p><div class="portal-actions"><button type="submit" class="primary">Xác nhận</button><button type="button" id="reviewClose">Quay lại</button></div></form>
 </dialog>
 <dialog id="deliveryDialog" class="portal-dialog wide-dialog" aria-labelledby="deliveryTitle"><h2 id="deliveryTitle">Trạng thái chuyển kế hoạch</h2><div id="deliveryContent"></div><div class="portal-actions"><button type="button" id="deliveryClose">Đóng</button></div></dialog>
+<dialog id="trackerDialog" class="portal-dialog" aria-labelledby="trackerTitle" style="width:min(1180px,94vw);max-width:94vw;height:min(820px,88vh);padding:16px;">
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;flex-wrap:wrap;">
+    <h2 id="trackerTitle" style="margin:0;font-size:16px;">Theo dõi lộ trình &amp; UAV</h2>
+    <div style="display:flex;align-items:center;gap:8px;">
+      <button type="button" id="trackerFullscreen">⛶ Toàn màn hình</button>
+      <button type="button" id="trackerClose">Đóng</button>
+    </div>
+  </div>
+  <iframe id="trackerFrame" title="Bản đồ lộ trình và UAV trực quan" style="width:100%;height:calc(100% - 48px);border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc;"></iframe>
+</dialog>
 </body>
 </html>
